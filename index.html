@@ -34,7 +34,7 @@
     <button id="restart">重开</button>
   </div>
   <canvas id="c"></canvas>
-  <div id="tip">拖动瞄准，松手掉落 · 两个一样的水果合成更大的 · 合到西瓜算你厉害</div>
+  <div id="tip">拖动瞄准，松手掉落 · 两个一样的水果合成更大的 · 合到西瓜算你厉害 · 进度会自动保存</div>
 </div>
 <div id="over">
   <div id="overCard">
@@ -74,6 +74,39 @@ var fruits=[],score=0,over=false,aimX=W/2,cur=randLevel(),nxt=randLevel(),
 function randLevel(){return Math.floor(Math.random()*4);} // 只掉前4级
 function refreshBar(){scoreEl.textContent=score;bestEl.textContent=best;nextEl.textContent=LEVELS[nxt].e;}
 
+// 进度存档：退出保存、回来恢复
+var SAVE_KEY="hecheng_save";
+function saveProgress(){
+  try{
+    if(over)return;
+    localStorage.setItem(SAVE_KEY,JSON.stringify({
+      score:score,cur:cur,nxt:nxt,
+      fruits:fruits.map(function(f){return{lv:f.lv,x:Math.round(f.x),y:Math.round(f.y),age:f.age};})
+    }));
+  }catch(e){}
+}
+function clearSave(){try{localStorage.removeItem(SAVE_KEY);}catch(e){}}
+function restoreProgress(){
+  try{
+    var s=JSON.parse(localStorage.getItem(SAVE_KEY)||"null");
+    if(!s||!Array.isArray(s.fruits))return;
+    var num=function(v){return typeof v==="number"&&isFinite(v);};
+    if(!num(s.score)||!num(s.cur)||!num(s.nxt))return;
+    if(s.cur<0||s.cur>3||s.nxt<0||s.nxt>3)return;
+    var restored=s.fruits.map(function(f){
+      if(!f||!num(f.lv)||!num(f.x)||!num(f.y)||f.lv<0||f.lv>=LEVELS.length)throw 0;
+      var r=LEVELS[f.lv].r;
+      return{lv:f.lv,x:Math.max(r,Math.min(W-r,f.x)),y:Math.max(r,Math.min(H-r,f.y)),
+             vx:0,vy:0,age:num(f.age)?f.age:2,overT:0,pop:0};
+    });
+    if(!restored.length&&s.score===0)return; // 空局不恢复
+    fruits=restored;score=s.score;cur=s.cur;nxt=s.nxt;
+  }catch(e){clearSave();}
+}
+restoreProgress();
+window.addEventListener("pagehide",saveProgress);
+document.addEventListener("visibilitychange",function(){if(document.hidden)saveProgress();});
+
 function resize(){
   var w=Math.min(430,window.innerWidth)-20;
   var scale=w/W;
@@ -91,7 +124,7 @@ function drop(){
   var L=LEVELS[cur];
   var x=Math.max(L.r,Math.min(W-L.r,aimX));
   fruits.push({lv:cur,x:x,y:56,vx:0,vy:30,age:0,overT:0,pop:0});
-  cur=nxt;nxt=randLevel();refreshBar();
+  cur=nxt;nxt=randLevel();refreshBar();saveProgress();
 }
 
 function pointerX(ev){
@@ -108,7 +141,7 @@ function restart(){
   fruits=[];particles=[];floaters=[];score=0;over=false;
   cur=randLevel();nxt=randLevel();coolUntil=0;
   document.getElementById("over").style.display="none";
-  refreshBar();
+  refreshBar();clearSave();saveProgress();
 }
 document.getElementById("restart").addEventListener("click",restart);
 document.getElementById("again").addEventListener("click",restart);
@@ -117,7 +150,7 @@ function addScore(n,x,y){
   score+=n;
   if(score>best){best=score;try{localStorage.setItem("hecheng_best",String(best));}catch(e){}}
   floaters.push({x:x,y:y,txt:"+"+n,t:0});
-  refreshBar();
+  refreshBar();saveProgress();
 }
 function burst(x,y,color){
   for(var i=0;i<14;i++){
@@ -196,7 +229,7 @@ function step(dt){
   for(i=floaters.length-1;i>=0;i--){var fl=floaters[i];fl.t+=dt;fl.y-=42*dt;if(fl.t>0.9)floaters.splice(i,1);}
 }
 function gameOver(){
-  over=true;
+  over=true;clearSave();
   document.getElementById("finalScore").textContent=score;
   document.getElementById("finalBest").textContent=best;
   document.getElementById("over").style.display="flex";
@@ -246,11 +279,12 @@ function draw(){
   }
   ctx.globalAlpha=1;
 }
+var saveTimer=0;
 function loop(t){
   requestAnimationFrame(loop);
   if(!lastT)lastT=t;
   var dt=Math.min((t-lastT)/1000,0.033);lastT=t;
-  if(!over)step(dt);
+  if(!over){step(dt);saveTimer+=dt;if(saveTimer>2){saveTimer=0;saveProgress();}}
   draw();
 }
 refreshBar();
