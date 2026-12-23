@@ -1,0 +1,261 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>合成小游戏</title>
+<style>
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;padding:0;background:#fff7e8;font-family:"PingFang SC","Microsoft YaHei",sans-serif;color:#5b3a1e}
+  #wrap{max-width:430px;margin:0 auto;padding:10px}
+  #bar{display:flex;align-items:center;gap:8px;margin-bottom:8px}
+  .box{flex:1;background:#fff;border:2px solid #ffd9a0;border-radius:14px;padding:6px 10px;text-align:center}
+  .box small{display:block;color:#b07d4f;font-size:12px}
+  .box b{font-size:20px}
+  #nextBox{flex:0 0 74px}
+  #nextEmoji{font-size:26px;line-height:1.1}
+  #restart{flex:0 0 74px;height:58px;border:none;border-radius:14px;background:#ff9f43;color:#fff;font-size:16px;font-weight:bold;cursor:pointer}
+  #restart:active{background:#f08a2e}
+  canvas{display:block;width:100%;background:linear-gradient(#fffdf5,#ffefd2);border:3px solid #ffb85c;border-radius:18px;touch-action:none}
+  #tip{text-align:center;color:#b07d4f;font-size:13px;margin-top:8px}
+  #over{display:none;position:fixed;inset:0;background:rgba(60,35,5,.55);align-items:center;justify-content:center;z-index:9}
+  #overCard{background:#fff;border-radius:20px;padding:26px 34px;text-align:center;box-shadow:0 10px 40px rgba(0,0,0,.25)}
+  #overCard h2{margin:0 0 8px;font-size:26px}
+  #overCard p{margin:4px 0;color:#8a5a2b}
+  #again{margin-top:14px;border:none;border-radius:14px;background:#ff9f43;color:#fff;font-size:17px;font-weight:bold;padding:12px 34px;cursor:pointer}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="bar">
+    <div class="box"><small>分数</small><b id="score">0</b></div>
+    <div class="box"><small>最高分</small><b id="best">0</b></div>
+    <div class="box" id="nextBox"><small>下一个</small><div id="nextEmoji">🍒</div></div>
+    <button id="restart">重开</button>
+  </div>
+  <canvas id="c"></canvas>
+  <div id="tip">拖动瞄准，松手掉落 · 两个一样的水果合成更大的 · 合到西瓜算你厉害</div>
+</div>
+<div id="over">
+  <div id="overCard">
+    <h2>堆满啦！</h2>
+    <p>本局分数：<b id="finalScore">0</b></p>
+    <p>最高分：<b id="finalBest">0</b></p>
+    <button id="again">再来一局</button>
+  </div>
+</div>
+<script>
+(function(){
+"use strict";
+// 11 级水果：樱桃 → 西瓜
+var LEVELS=[
+  {e:"🍒",n:"樱桃",  r:15, c:"#ffd6dd"},
+  {e:"🍓",n:"草莓",  r:21, c:"#ffd0d6"},
+  {e:"🍇",n:"葡萄",  r:28, c:"#e3d4ff"},
+  {e:"🍊",n:"橙子",  r:36, c:"#ffe0bd"},
+  {e:"🍋",n:"柠檬",  r:45, c:"#fff3b0"},
+  {e:"🍎",n:"苹果",  r:55, c:"#ffd6d6"},
+  {e:"🍐",n:"梨",    r:66, c:"#e6f4c5"},
+  {e:"🍑",n:"桃子",  r:78, c:"#ffe0d6"},
+  {e:"🍍",n:"菠萝",  r:91, c:"#ffedb3"},
+  {e:"🍈",n:"哈密瓜",r:105,c:"#d8f3c9"},
+  {e:"🍉",n:"西瓜",  r:120,c:"#c9f0d2"}
+];
+var W=400,H=600,LINE_Y=104;           // 逻辑尺寸与警戒线
+var canvas=document.getElementById("c"),ctx=canvas.getContext("2d");
+var scoreEl=document.getElementById("score"),bestEl=document.getElementById("best"),
+    nextEl=document.getElementById("nextEmoji");
+var best=0;
+try{best=parseInt(localStorage.getItem("hecheng_best")||"0",10)||0;}catch(e){}
+bestEl.textContent=best;
+
+var fruits=[],score=0,over=false,aimX=W/2,cur=randLevel(),nxt=randLevel(),
+    coolUntil=0,lastT=0,particles=[],floaters=[];
+function randLevel(){return Math.floor(Math.random()*4);} // 只掉前4级
+function refreshBar(){scoreEl.textContent=score;bestEl.textContent=best;nextEl.textContent=LEVELS[nxt].e;}
+
+function resize(){
+  var w=Math.min(430,window.innerWidth)-20;
+  var scale=w/W;
+  canvas.style.height=(H*scale)+"px";
+  var dpr=Math.min(window.devicePixelRatio||1,2);
+  canvas.width=W*dpr;canvas.height=H*dpr;
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+}
+window.addEventListener("resize",resize);resize();
+
+function drop(){
+  var now=performance.now();
+  if(over||now<coolUntil)return;
+  coolUntil=now+450;
+  var L=LEVELS[cur];
+  var x=Math.max(L.r,Math.min(W-L.r,aimX));
+  fruits.push({lv:cur,x:x,y:56,vx:0,vy:30,age:0,overT:0,pop:0});
+  cur=nxt;nxt=randLevel();refreshBar();
+}
+
+function pointerX(ev){
+  var rect=canvas.getBoundingClientRect();
+  return (ev.clientX-rect.left)/rect.width*W;
+}
+var aiming=false;
+canvas.addEventListener("pointerdown",function(ev){aiming=true;aimX=pointerX(ev);canvas.setPointerCapture(ev.pointerId);});
+canvas.addEventListener("pointermove",function(ev){if(aiming)aimX=pointerX(ev);});
+canvas.addEventListener("pointerup",function(ev){if(aiming){aimX=pointerX(ev);aiming=false;drop();}});
+canvas.addEventListener("pointercancel",function(){aiming=false;});
+
+function restart(){
+  fruits=[];particles=[];floaters=[];score=0;over=false;
+  cur=randLevel();nxt=randLevel();coolUntil=0;
+  document.getElementById("over").style.display="none";
+  refreshBar();
+}
+document.getElementById("restart").addEventListener("click",restart);
+document.getElementById("again").addEventListener("click",restart);
+
+function addScore(n,x,y){
+  score+=n;
+  if(score>best){best=score;try{localStorage.setItem("hecheng_best",String(best));}catch(e){}}
+  floaters.push({x:x,y:y,txt:"+"+n,t:0});
+  refreshBar();
+}
+function burst(x,y,color){
+  for(var i=0;i<14;i++){
+    var a=Math.random()*Math.PI*2,s=40+Math.random()*110;
+    particles.push({x:x,y:y,vx:Math.cos(a)*s,vy:Math.sin(a)*s-40,t:0,c:color});
+  }
+}
+
+function step(dt){
+  var i,j,f,g;
+  for(i=0;i<fruits.length;i++){
+    f=fruits[i];f.age+=dt;if(f.pop>0)f.pop-=dt*4;
+    f.vy+=1500*dt;
+    f.x+=f.vx*dt;f.y+=f.vy*dt;
+    var r=LEVELS[f.lv].r;
+    if(f.x<r){f.x=r;f.vx=Math.abs(f.vx)*0.4;}
+    if(f.x>W-r){f.x=W-r;f.vx=-Math.abs(f.vx)*0.4;}
+    if(f.y>H-r){f.y=H-r;f.vy*=-0.25;f.vx*=0.85;if(Math.abs(f.vy)<25)f.vy=0;}
+  }
+  // 碰撞推挤（多轮迭代让堆叠稳定）
+  for(var iter=0;iter<3;iter++){
+    for(i=0;i<fruits.length;i++)for(j=i+1;j<fruits.length;j++){
+      f=fruits[i];g=fruits[j];
+      var dx=g.x-f.x,dy=g.y-f.y;
+      var min=LEVELS[f.lv].r+LEVELS[g.lv].r;
+      var d2=dx*dx+dy*dy;
+      if(d2>0.01&&d2<min*min){
+        var d=Math.sqrt(d2),push=(min-d)/2,nx=dx/d,ny=dy/d;
+        f.x-=nx*push;f.y-=ny*push;g.x+=nx*push;g.y+=ny*push;
+        var rvx=g.vx-f.vx,rvy=g.vy-f.vy,rel=rvx*nx+rvy*ny;
+        if(rel<0){
+          var imp=-rel*0.35;
+          f.vx-=nx*imp;f.vy-=ny*imp;g.vx+=nx*imp;g.vy+=ny*imp;
+        }
+        f.vx*=0.98;g.vx*=0.98;
+      }
+    }
+    for(i=0;i<fruits.length;i++){
+      f=fruits[i];var rr=LEVELS[f.lv].r;
+      if(f.x<rr)f.x=rr;if(f.x>W-rr)f.x=W-rr;if(f.y>H-rr)f.y=H-rr;
+    }
+  }
+  // 合成：同级相碰 → 大一级
+  var merged=true,guard=0;
+  while(merged&&guard++<20){
+    merged=false;
+    outer:
+    for(i=0;i<fruits.length;i++)for(j=i+1;j<fruits.length;j++){
+      f=fruits[i];g=fruits[j];
+      if(f.lv!==g.lv||f.lv>=LEVELS.length-1)continue;
+      var dx2=g.x-f.x,dy2=g.y-f.y;
+      var min2=(LEVELS[f.lv].r+LEVELS[g.lv].r)*1.02;
+      if(dx2*dx2+dy2*dy2<min2*min2){
+        var nl=f.lv+1;
+        var nf={lv:nl,x:(f.x+g.x)/2,y:(f.y+g.y)/2,
+                vx:(f.vx+g.vx)/2,vy:Math.min(f.vy,g.vy)-30,age:0.6,overT:0,pop:1};
+        fruits.splice(j,1);fruits.splice(i,1);fruits.push(nf);
+        addScore((nl+1)*10,nf.x,nf.y-LEVELS[nl].r);
+        burst(nf.x,nf.y,LEVELS[nl].c);
+        if(navigator.vibrate)navigator.vibrate(15);
+        merged=true;break outer;
+      }
+    }
+  }
+  // 警戒线判定：老水果在警戒线以上停留过久 → 结束
+  if(!over){
+    for(i=0;i<fruits.length;i++){
+      f=fruits[i];
+      if(f.age>1.2&&f.y-LEVELS[f.lv].r<LINE_Y&&Math.abs(f.vy)<60){
+        f.overT+=dt;
+        if(f.overT>1.6){gameOver();break;}
+      }else f.overT=0;
+    }
+  }
+  for(i=particles.length-1;i>=0;i--){var p=particles[i];p.t+=dt;p.x+=p.vx*dt;p.y+=p.vy*dt;p.vy+=500*dt;if(p.t>0.6)particles.splice(i,1);}
+  for(i=floaters.length-1;i>=0;i--){var fl=floaters[i];fl.t+=dt;fl.y-=42*dt;if(fl.t>0.9)floaters.splice(i,1);}
+}
+function gameOver(){
+  over=true;
+  document.getElementById("finalScore").textContent=score;
+  document.getElementById("finalBest").textContent=best;
+  document.getElementById("over").style.display="flex";
+}
+
+function drawFruit(x,y,lv,pop){
+  var L=LEVELS[lv],r=L.r*(pop>0?1+pop*0.18:1);
+  ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);
+  ctx.fillStyle=L.c;ctx.fill();
+  ctx.lineWidth=2;ctx.strokeStyle="rgba(180,110,40,.35)";ctx.stroke();
+  ctx.font=Math.round(r*1.25)+"px serif";
+  ctx.textAlign="center";ctx.textBaseline="middle";
+  ctx.fillText(L.e,x,y+r*0.06);
+}
+function draw(){
+  ctx.clearRect(0,0,W,H);
+  // 警戒线
+  var danger=fruits.some(function(f){return f.overT>0;});
+  ctx.save();
+  ctx.setLineDash([8,7]);ctx.lineWidth=2;
+  ctx.strokeStyle=danger?"#e63946":"rgba(230,120,60,.55)";
+  ctx.beginPath();ctx.moveTo(6,LINE_Y);ctx.lineTo(W-6,LINE_Y);ctx.stroke();
+  ctx.restore();
+  ctx.fillStyle=danger?"#e63946":"rgba(176,125,79,.8)";
+  ctx.font="12px sans-serif";ctx.textAlign="left";ctx.textBaseline="alphabetic";
+  ctx.fillText("警戒线",10,LINE_Y-6);
+  // 瞄准中的水果与虚线
+  if(!over){
+    var L=LEVELS[cur];
+    var x=Math.max(L.r,Math.min(W-L.r,aimX));
+    ctx.save();ctx.setLineDash([4,7]);ctx.strokeStyle="rgba(176,125,79,.4)";ctx.lineWidth=2;
+    ctx.beginPath();ctx.moveTo(x,56+L.r);ctx.lineTo(x,H-6);ctx.stroke();ctx.restore();
+    drawFruit(x,56,cur,0);
+  }
+  for(var i=0;i<fruits.length;i++)drawFruit(fruits[i].x,fruits[i].y,fruits[i].lv,fruits[i].pop);
+  for(var j=0;j<particles.length;j++){
+    var p=particles[j];
+    ctx.globalAlpha=Math.max(0,1-p.t/0.6);
+    ctx.beginPath();ctx.arc(p.x,p.y,4,0,Math.PI*2);ctx.fillStyle=p.c;ctx.fill();
+  }
+  ctx.globalAlpha=1;
+  ctx.font="bold 18px sans-serif";ctx.textAlign="center";
+  for(var k=0;k<floaters.length;k++){
+    var fl=floaters[k];
+    ctx.globalAlpha=Math.max(0,1-fl.t/0.9);
+    ctx.fillStyle="#e07b24";ctx.fillText(fl.txt,fl.x,fl.y);
+  }
+  ctx.globalAlpha=1;
+}
+function loop(t){
+  requestAnimationFrame(loop);
+  if(!lastT)lastT=t;
+  var dt=Math.min((t-lastT)/1000,0.033);lastT=t;
+  if(!over)step(dt);
+  draw();
+}
+refreshBar();
+requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
